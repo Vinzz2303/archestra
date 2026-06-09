@@ -427,6 +427,101 @@ export function McpCatalogForm({
     null,
   );
 
+  const handleArgsPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = e.clipboardData.getData("text");
+    if (!pasted) return;
+
+    try {
+      const parsed = JSON.parse(pasted);
+
+      // Case 1: Simple array of arguments
+      if (Array.isArray(parsed)) {
+        e.preventDefault();
+        const currentVal = form.getValues("localConfig.arguments") || "";
+        const argsText = parsed.map(String).join("\n");
+        // If textarea is not empty, append or just replace?
+        // Usually replacing is expected when pasting a full JSON array into it.
+        form.setValue(
+          "localConfig.arguments",
+          currentVal ? `${currentVal}\n${argsText}` : argsText,
+          { shouldDirty: true },
+        );
+        return;
+      }
+
+      // Case 2: Full MCP Server Config object
+      if (typeof parsed === "object" && parsed !== null) {
+        let serverConfig = parsed;
+        let serverName = "";
+
+        if (parsed.mcpServers && typeof parsed.mcpServers === "object") {
+          const keys = Object.keys(parsed.mcpServers);
+          if (keys.length > 0) {
+            serverName = keys[0];
+            serverConfig = parsed.mcpServers[serverName];
+          }
+        } else {
+          const keys = Object.keys(parsed);
+          if (
+            keys.length === 1 &&
+            typeof parsed[keys[0]] === "object" &&
+            parsed[keys[0]] !== null &&
+            (parsed[keys[0]].command || parsed[keys[0]].args)
+          ) {
+            serverName = keys[0];
+            serverConfig = parsed[keys[0]];
+          }
+        }
+
+        // If it looks like a server config with command or args, auto-fill
+        if (serverConfig.command || serverConfig.args) {
+          e.preventDefault();
+
+          if (serverName && !form.getValues("name")) {
+            form.setValue("name", serverName, { shouldDirty: true });
+          }
+
+          if (serverConfig.command) {
+            form.setValue("localConfig.command", String(serverConfig.command), {
+              shouldDirty: true,
+            });
+          }
+
+          if (Array.isArray(serverConfig.args)) {
+            const currentVal = form.getValues("localConfig.arguments") || "";
+            const argsText = serverConfig.args.map(String).join("\n");
+            form.setValue(
+              "localConfig.arguments",
+              currentVal ? `${currentVal}\n${argsText}` : argsText,
+              { shouldDirty: true },
+            );
+          }
+
+          if (serverConfig.env && typeof serverConfig.env === "object") {
+            const existingEnv = form.getValues("localConfig.environment") || [];
+            const newEnv = Object.entries(serverConfig.env).map(([k, v]) => ({
+              key: k,
+              type: "plain_text" as const,
+              value: typeof v === "string" ? v : String(v),
+              promptOnInstallation: true,
+              required: false,
+              description: "",
+            }));
+            const existingKeys = new Set(existingEnv.map((e) => e.key));
+            const filteredNewEnv = newEnv.filter((e) => !existingKeys.has(e.key));
+            form.setValue(
+              "localConfig.environment",
+              [...existingEnv, ...filteredNewEnv],
+              { shouldDirty: true },
+            );
+          }
+        }
+      }
+    } catch {
+      // Not valid JSON, allow default paste behavior
+    }
+  };
+
   // Baseline `additionalHeaders` derived from `initialValues.userConfig`.
   // Used by `isHeadersDirty`'s schema-evolution check — RHF's
   // `dirtyFields.additionalHeaders` only tells us SOMETHING in the
@@ -1323,7 +1418,7 @@ export function McpCatalogForm({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>
-                          Arguments (one per line)
+                          Arguments (one per line, or paste JSON)
                           <ReinstallHint show={isArgumentsDirty} />
                         </FormLabel>
                         <FormControl>
@@ -1331,6 +1426,7 @@ export function McpCatalogForm({
                             placeholder={`/path/to/server.js\n--verbose`}
                             className="font-mono min-h-20"
                             {...field}
+                            onPaste={handleArgsPaste}
                           />
                         </FormControl>
                         <FormMessage />
